@@ -1,4 +1,5 @@
 #include "Config.h"
+#include "DataMap.h"
 #include "Log.h"
 #include "ObjectGuid.h"
 #include "Player.h"
@@ -8,19 +9,20 @@
 #include "SpellAuraEffects.h"
 
 #include <cmath>
-#include <unordered_map>
 
 namespace
 {
 bool sEnable = true;
 float sFastLandMountTargetRunRate = 2.5f; // fixed 150% ground mount speed
 float sSlowLandMountTargetRunRate = 2.0f; // fixed 100% ground mount speed
-struct SpeedState
+// Per-player state lives on the Player (CustomData): OnPlayerUpdate runs on the map worker threads,
+// and a shared std::unordered_map written from all of them crashed the server on rehash.
+struct SpeedState : public DataMap::Base
 {
     bool forced = false;
     float targetRunRate = 0.0f;
 };
-std::unordered_map<ObjectGuid, SpeedState> sSpeedStates;
+constexpr char const* SPEED_STATE_KEY = "mod-fastmounts:SpeedState";
 constexpr uint32 SPELL_MAGIC_ROOSTER = 65917;
 constexpr uint32 SPELL_MAGIC_ROOSTER_VARIANT_1 = 66122;
 constexpr uint32 SPELL_MAGIC_ROOSTER_VARIANT_2 = 66123;
@@ -201,7 +203,7 @@ class FastMountsPlayerScript final : public PlayerScript
 {
 public:
     FastMountsPlayerScript()
-        : PlayerScript("FastMountsPlayerScript", { PLAYERHOOK_ON_UPDATE, PLAYERHOOK_ON_SPELL_CAST, PLAYERHOOK_ON_LOGOUT })
+        : PlayerScript("FastMountsPlayerScript", { PLAYERHOOK_ON_UPDATE, PLAYERHOOK_ON_SPELL_CAST })
     {
     }
 
@@ -225,7 +227,7 @@ public:
         if (!player)
             return;
 
-        auto& state = sSpeedStates[player->GetGUID()];
+        auto& state = *player->CustomData.GetDefault<SpeedState>(SPEED_STATE_KEY);
 
         if (NormalizeMagicRoosterMountAura(player))
         {
@@ -248,13 +250,6 @@ public:
         RestoreDefaultSpeed(player, state);
     }
 
-    void OnPlayerLogout(Player* player) override
-    {
-        if (!player)
-            return;
-
-        sSpeedStates.erase(player->GetGUID());
-    }
 };
 
 void Addmod_fastmountsScripts()
